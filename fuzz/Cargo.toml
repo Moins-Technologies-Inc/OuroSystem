@@ -45,3 +45,8 @@ doc = false
 name = "power_upower_props"
 path = "fuzz_targets/power_upower_props.rs"
 doc = false
+
+[[bin]]
+name = "bt_managed_objects"
+path = "fuzz_targets/bt_managed_objects.rs"
+doc = false

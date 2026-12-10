@@ -7,7 +7,7 @@
 
 use std::sync::Mutex;
 
-#[cfg(feature = "bluetooth")]
+#[cfg(all(feature = "network", feature = "bluetooth"))]
 use crate::bluetooth::{AdapterId, Bluetooth};
 #[cfg(feature = "network")]
 use crate::network::{Network, Radios};
@@ -24,7 +24,7 @@ struct SavedRadios {
     wifi: bool,
     #[cfg(feature = "network")]
     wwan: bool,
-    #[cfg(feature = "bluetooth")]
+    #[cfg(all(feature = "network", feature = "bluetooth"))]
     adapters: Vec<(AdapterId, bool)>,
 }
 
