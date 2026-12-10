@@ -350,6 +350,7 @@ impl From<IpcError> for SystemError {
                 trace,
             },
             IpcError::Remote { what, name, .. } => map_dbus_error_name(what, &name),
+            IpcError::NameExists { .. } => Self::Busy { what: "dbus" },
             IpcError::Protocol { what, trace } => Self::Internal {
                 kind: InternalKind::Protocol,
                 what,
