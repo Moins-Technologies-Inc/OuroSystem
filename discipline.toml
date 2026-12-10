@@ -1,0 +1,14 @@
+# Expected-outcome error variants exempted from carrying `ouro_runtime::error::Trace`
+# (CORE-012 rev 19, CORE-011).
+outcomes = [
+    "SystemError::Absent",
+    "SystemError::Denied",
+    "SystemError::Timeout",
+    "SystemError::Interrupted",
+    "SystemError::Gone",
+    "SystemError::Busy",
+    "SystemError::Invalid",
+    "SystemError::Unsupported",
+    "SystemError::ConfirmationRequired",
+    "SystemError::SeparatePathRequired",
+]

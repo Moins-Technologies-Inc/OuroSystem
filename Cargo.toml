@@ -1,0 +1,75 @@
+[package]
+name = "ouro-system"
+version = "0.1.0"
+description = "Shared synchronous, event-driven system backends and base traits for OuroCore (CORE-012)"
+edition = "2024"
+rust-version = "1.100"
+license = "LicenseRef-FCL-1.0"
+publish = false
+
+[lib]
+name = "ouro_system"
+path = "src/lib.rs"
+
+[features]
+default = [
+    "network",
+    "bluetooth",
+    "audio",
+    "media",
+    "power",
+    "session",
+    "services",
+    "display",
+    "printers",
+    "snapshots",
+]
+network = []
+bluetooth = []
+audio = []
+media = []
+power = []
+session = []
+services = []
+display = []
+printers = []
+snapshots = []
+mullvad = ["network"]
+bluetooth-agent = ["bluetooth", "dep:zeroize"]
+# Opt-in confirmation edge stub (FD1-confirm; populated in OuroSystem#17).
+confirm = []
+# Opt-in privileged helper client stub (implies `confirm`; populated in OuroSystem#17).
+privileged = ["confirm"]
+# Enable JSON Schema generation for `[system]` configuration sections.
+schema = ["ouro-config/schema", "ouro-ipc/schema"]
+# Forward span-trace capture to `ouro-runtime` and `ouro-ipc`.
+error-trace = ["ouro-runtime/error-trace", "ouro-ipc/error-trace"]
+
+[dependencies]
+ouro-config = { git = "https://github.com/Moins-Technologies-Inc/OuroConfig.git", rev = "9034dc7fe195c87cf2a26de4f7173dbb79c359de", default-features = false, features = ["store"] }
+ouro-ipc = { git = "https://github.com/Moins-Technologies-Inc/OuroIPC.git", rev = "4b9297524e138f425fe23df0d4e8077f944a7af8", default-features = false }
+ouro-runtime = { git = "https://github.com/Moins-Technologies-Inc/OuroRuntime.git", rev = "1dad88dffc67f007eb4f8d46f62a494fa4613270", default-features = false }
+serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }
+thiserror = { version = "2.0.21", default-features = false, features = ["std"] }
+zeroize = { version = "1.9.1", default-features = false, features = ["alloc"], optional = true }
+
+[dev-dependencies]
+ouro-test = { git = "https://github.com/Moins-Technologies-Inc/OuroTest.git", rev = "b927c950be27f0895e2e64f2bcf2ee37b5996a7d", default-features = false, features = ["discipline"] }
+zbus = { version = "6.6.0", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+dbg_macro = "deny"
+indexing_slicing = "deny"
+
+[lints.cargo]
+unused_dependencies = "deny"
