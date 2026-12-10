@@ -1,5 +1,5 @@
 //! Shared synchronous, event-driven system backends and base traits for OuroCore
-//! (`ouro-system`, CORE-012 Slice 1).
+//! (`ouro-system`, CORE-012).
 //!
 //! `ouro-system` never holds secrets, never elevates itself, never creates a second async
 //! runtime, never activates daemons as a side effect, and links zero `ouro-privileged-client`
@@ -10,13 +10,23 @@
 
 use std::collections::BTreeMap;
 use std::ops::BitOr;
+use std::sync::Arc;
 
 use ouro_ipc::Bus;
 use ouro_runtime::Exec;
 
+pub mod airplane;
+pub mod caps;
 pub mod config;
+pub mod dbus;
 pub mod error;
+pub mod exec;
+pub mod fdwatch;
+pub mod hub;
+pub mod sysfs;
+pub mod text;
 pub mod traits;
+pub mod varlink;
 
 #[cfg(feature = "audio")]
 pub mod audio;
@@ -48,6 +58,7 @@ pub use error::{
     AbsentReason, ConfirmationReason, ConsoleCommand, DeniedReason, InternalKind, SystemError,
     map_dbus_error_name,
 };
+pub use hub::{EventKey, Hub, Subscription};
 pub use traits::TraitInfo;
 
 traits! {
@@ -145,9 +156,36 @@ impl Backend {
             Self::Snapshots => "snapshots",
         }
     }
+
+    /// Primary [`DomainSet`] bits associated with this backend.
+    #[must_use]
+    pub const fn domain(self) -> DomainSet {
+        match self {
+            Self::Network => DomainSet::NETWORK.union(DomainSet::NETWORK_APS),
+            Self::Bluetooth => DomainSet::BLUETOOTH,
+            Self::Audio => DomainSet::AUDIO,
+            Self::Media => DomainSet::MEDIA,
+            Self::Power => DomainSet::POWER.union(DomainSet::POWER_PLAN),
+            Self::Session => DomainSet::SESSION,
+            Self::Services => DomainSet::SERVICES,
+            Self::Display => DomainSet::DISPLAY.union(DomainSet::DISPLAY_MONITORS),
+            Self::Printers => DomainSet::PRINTERS.union(DomainSet::PRINTER_JOBS),
+            Self::Snapshots => DomainSet::SNAPSHOTS,
+        }
+    }
+
+    /// Primary activatable D-Bus well-known name for explicit [`System::activate`], if any.
+    #[must_use]
+    pub const fn activatable_bus_name(self) -> Option<&'static str> {
+        match self {
+            Self::Snapshots => Some("org.opensuse.Snapper"),
+            Self::Printers => Some("org.opensuse.CupsPkHelper.Mechanism"),
+            _ => None,
+        }
+    }
 }
 
-/// Bitset selecting event domains for `System::subscribe`.
+/// Bitset selecting event domains for [`System::subscribe`].
 ///
 /// ```
 /// use ouro_system::DomainSet;
@@ -194,6 +232,18 @@ impl DomainSet {
     /// All defined event domains.
     pub const ALL: Self = Self((1 << 14) - 1);
 
+    /// Construct a [`DomainSet`] from raw bitmask bits (masked to defined domains).
+    #[must_use]
+    pub const fn from_bits(bits: u16) -> Self {
+        Self(bits & Self::ALL.0)
+    }
+
+    /// Return the underlying raw bitmask.
+    #[must_use]
+    pub const fn bits(self) -> u16 {
+        self.0
+    }
+
     /// Combine two domain sets.
     #[must_use]
     pub const fn union(self, other: Self) -> Self {
@@ -206,10 +256,26 @@ impl DomainSet {
         (self.0 & other.0) == other.0
     }
 
+    /// Return `true` if `self` and `other` share at least one domain bit.
+    #[must_use]
+    pub const fn intersects(self, other: Self) -> bool {
+        (self.0 & other.0) != 0
+    }
+
     /// Return `true` if no domain bits are set.
     #[must_use]
     pub const fn is_empty(self) -> bool {
         self.0 == 0
+    }
+
+    /// Return all distinct [`Backend`]s covered by this domain set in canonical order.
+    #[must_use]
+    pub fn backends(self) -> Vec<Backend> {
+        Backend::ALL
+            .iter()
+            .copied()
+            .filter(|b| self.intersects(b.domain()))
+            .collect()
     }
 }
 
@@ -350,7 +416,7 @@ impl Default for Capabilities {
     }
 }
 
-/// Unified change event delivered through `Subscription`.
+/// Unified change event delivered through [`Subscription`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event {
@@ -423,13 +489,16 @@ pub struct System {
     exec: Exec,
     buses: Buses,
     config: SystemConfig,
-    capabilities: Capabilities,
+    hub: Arc<Hub>,
+    caps: Arc<caps::CapabilityTracker>,
+    activation: dbus::ActivationPolicy,
+    airplane: airplane::AirplaneCoordinator,
 }
 
 impl std::fmt::Debug for System {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("System")
-            .field("capabilities", &self.capabilities)
+            .field("capabilities", &self.caps.snapshot())
             .finish_non_exhaustive()
     }
 }
@@ -455,18 +524,39 @@ impl System {
     /// ```
     #[must_use]
     pub fn open(exec: &Exec, buses: Buses, cfg: &SystemConfig) -> Self {
+        let hub = Arc::new(Hub::new(usize::from(*cfg.events().queue_capacity())));
+        let caps = Arc::new(caps::CapabilityTracker::new(Arc::clone(&hub)));
+        let activation = dbus::ActivationPolicy::new(cfg.activation());
         Self {
             exec: exec.clone(),
             buses,
             config: cfg.clone(),
-            capabilities: Capabilities::new(),
+            hub,
+            caps,
+            activation,
+            airplane: airplane::AirplaneCoordinator::new(),
         }
     }
 
     /// Return the current cached capability view (never activates any daemon).
     #[must_use]
     pub fn capabilities(&self) -> Capabilities {
-        self.capabilities.clone()
+        self.caps.snapshot()
+    }
+
+    /// Borrow the shared [`Hub`] for event publishing and inspection.
+    #[must_use]
+    pub fn hub(&self) -> &Arc<Hub> {
+        &self.hub
+    }
+
+    /// Subscribe to change events for `domains`.
+    ///
+    /// Dropping the returned [`Subscription`] unsubscribes and tears down per-domain sources
+    /// when the last subscriber for a domain drops.
+    #[must_use]
+    pub fn subscribe(&self, domains: DomainSet) -> Subscription {
+        self.hub.subscribe(domains)
     }
 
     /// Borrow the `SystemConfig` snapshot captured at [`System::open`].
@@ -487,103 +577,120 @@ impl System {
         &self.exec
     }
 
-    /// Network backend handle (`None` in Slice 1 until `OuroSystem#2` lands).
+    /// Network backend handle (`None` until `OuroSystem#2` lands).
     #[cfg(feature = "network")]
     #[must_use]
-    pub fn network(&self) -> Option<std::sync::Arc<dyn network::Network>> {
+    pub fn network(&self) -> Option<Arc<dyn network::Network>> {
         None
     }
 
-    /// Mullvad backend handle (`None` in Slice 1 until `OuroSystem#2` lands).
+    /// Mullvad backend handle (`None` until `OuroSystem#2` lands).
     #[cfg(feature = "mullvad")]
     #[must_use]
-    pub fn mullvad(&self) -> Option<std::sync::Arc<dyn network::Mullvad>> {
+    pub fn mullvad(&self) -> Option<Arc<dyn network::Mullvad>> {
         None
     }
 
-    /// Bluetooth backend handle (`None` in Slice 1 until `OuroSystem#3` lands).
+    /// Bluetooth backend handle (`None` until `OuroSystem#3` lands).
     #[cfg(feature = "bluetooth")]
     #[must_use]
-    pub fn bluetooth(&self) -> Option<std::sync::Arc<dyn bluetooth::Bluetooth>> {
+    pub fn bluetooth(&self) -> Option<Arc<dyn bluetooth::Bluetooth>> {
         None
     }
 
-    /// Audio backend handle (`None` in Slice 1 until `OuroSystem#4` lands).
+    /// Audio backend handle (`None` until `OuroSystem#4` lands).
     #[cfg(feature = "audio")]
     #[must_use]
-    pub fn audio(&self) -> Option<std::sync::Arc<dyn audio::Audio>> {
+    pub fn audio(&self) -> Option<Arc<dyn audio::Audio>> {
         None
     }
 
-    /// Media backend handle (`None` in Slice 1 until `OuroSystem#5` lands).
+    /// Media backend handle (`None` until `OuroSystem#5` lands).
     #[cfg(feature = "media")]
     #[must_use]
-    pub fn media(&self) -> Option<std::sync::Arc<dyn media::Media>> {
+    pub fn media(&self) -> Option<Arc<dyn media::Media>> {
         None
     }
 
-    /// Power backend handle (`None` in Slice 1 until `OuroSystem#6` lands).
+    /// Power backend handle (`None` until `OuroSystem#6` lands).
     #[cfg(feature = "power")]
     #[must_use]
-    pub fn power(&self) -> Option<std::sync::Arc<dyn power::Power>> {
+    pub fn power(&self) -> Option<Arc<dyn power::Power>> {
         None
     }
 
-    /// Narrow power-plan source handle for `CORE-002` (`None` in Slice 1 until `OuroSystem#6` lands).
+    /// Narrow power-plan source handle for `CORE-002` (`None` until `OuroSystem#6` lands).
     #[cfg(feature = "power")]
     #[must_use]
-    pub fn plan_source(&self) -> Option<std::sync::Arc<dyn power::PlanSource>> {
+    pub fn plan_source(&self) -> Option<Arc<dyn power::PlanSource>> {
         None
     }
 
-    /// Session backend handle (`None` in Slice 1 until `OuroSystem#7` lands).
+    /// Session backend handle (`None` until `OuroSystem#7` lands).
     #[cfg(feature = "session")]
     #[must_use]
-    pub fn session(&self) -> Option<std::sync::Arc<dyn session::Session>> {
+    pub fn session(&self) -> Option<Arc<dyn session::Session>> {
         None
     }
 
-    /// Services backend handle (`None` in Slice 1 until `OuroSystem#8` lands).
+    /// Services backend handle (`None` until `OuroSystem#8` lands).
     #[cfg(feature = "services")]
     #[must_use]
-    pub fn services(&self) -> Option<std::sync::Arc<dyn services::Services>> {
+    pub fn services(&self) -> Option<Arc<dyn services::Services>> {
         None
     }
 
-    /// Display backend handle (`None` in Slice 1 until `OuroSystem#9` lands).
+    /// Display backend handle (`None` until `OuroSystem#9` lands).
     #[cfg(feature = "display")]
     #[must_use]
-    pub fn display(&self) -> Option<std::sync::Arc<dyn display::Display>> {
+    pub fn display(&self) -> Option<Arc<dyn display::Display>> {
         None
     }
 
-    /// Printers backend handle (`None` in Slice 1 until `OuroSystem#10` lands).
+    /// Printers backend handle (`None` until `OuroSystem#10` lands).
     #[cfg(feature = "printers")]
     #[must_use]
-    pub fn printers(&self) -> Option<std::sync::Arc<dyn printers::Printers>> {
+    pub fn printers(&self) -> Option<Arc<dyn printers::Printers>> {
         None
     }
 
-    /// Snapshots backend handle (`None` in Slice 1 until `OuroSystem#11` lands).
+    /// Snapshots backend handle (`None` until `OuroSystem#11` lands).
     #[cfg(feature = "snapshots")]
     #[must_use]
-    pub fn snapshots(&self) -> Option<std::sync::Arc<dyn snapshots::Snapshots>> {
+    pub fn snapshots(&self) -> Option<Arc<dyn snapshots::Snapshots>> {
         None
     }
 
-    /// Explicitly activate an activatable daemon for `backend` (wired in `OuroSystem#13`).
+    /// Explicitly activate an activatable daemon for `backend` via `Bus::start_service`
+    /// (`system.activation.allowed` allow-list enforced; never retried).
     pub fn activate(&self, backend: Backend) -> Result<(), SystemError> {
-        Err(SystemError::Unsupported {
-            what: backend.as_str(),
-        })
+        let Some(bus_name) = backend.activatable_bus_name() else {
+            return Err(SystemError::Unsupported {
+                what: backend.as_str(),
+            });
+        };
+        self.activation
+            .activate_service(&self.buses.system, bus_name, backend.as_str())
     }
 
-    /// Toggle airplane mode across NetworkManager and BlueZ (wired in `OuroSystem#13`; via D-Bus only).
+    /// Toggle airplane mode across NetworkManager and BlueZ (owner decision 6; via D-Bus only,
+    /// never `the kernel rfkill device`).
     #[must_use]
     pub fn set_airplane_mode(&self, _on: bool) -> AirplaneReport {
-        AirplaneReport {
-            network: ServiceOutcome::Skipped(AbsentReason::Disabled),
-            bluetooth: ServiceOutcome::Skipped(AbsentReason::Disabled),
+        #[cfg(all(feature = "network", feature = "bluetooth"))]
+        {
+            let net = self.network();
+            let bt = self.bluetooth();
+            self.airplane
+                .set_airplane_mode(_on, net.as_deref(), bt.as_deref())
+        }
+        #[cfg(not(all(feature = "network", feature = "bluetooth")))]
+        {
+            let _unused = &self.airplane;
+            AirplaneReport {
+                network: ServiceOutcome::Skipped(AbsentReason::Disabled),
+                bluetooth: ServiceOutcome::Skipped(AbsentReason::Disabled),
+            }
         }
     }
 }

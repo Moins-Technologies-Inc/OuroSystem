@@ -1,0 +1,32 @@
+[package]
+name = "ouro-system-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ouro-system = { path = ".." }
+
+[[bin]]
+name = "sys_varlink_reply"
+path = "fuzz_targets/sys_varlink_reply.rs"
+doc = false
+
+[[bin]]
+name = "sys_text_sanitize"
+path = "fuzz_targets/sys_text_sanitize.rs"
+doc = false
+
+[[bin]]
+name = "sys_exec_output"
+path = "fuzz_targets/sys_exec_output.rs"
+doc = false
+
+[[bin]]
+name = "sys_signal_map"
+path = "fuzz_targets/sys_signal_map.rs"
+doc = false
