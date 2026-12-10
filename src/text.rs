@@ -86,6 +86,22 @@ fn process_salt() -> &'static RandomState {
     SALT.get_or_init(RandomState::new)
 }
 
+/// Return a per-process salted 64-bit hash of a personal or device identifier (for example
+/// [`crate::power::Battery::model_hash`]).
+///
+/// ```
+/// use ouro_system::text::hash_identifier_u64;
+///
+/// assert_eq!(hash_identifier_u64("MX Master"), hash_identifier_u64("MX Master"));
+/// assert_ne!(hash_identifier_u64("MX Master"), hash_identifier_u64("Keychron"));
+/// ```
+#[must_use]
+pub fn hash_identifier_u64(value: &str) -> u64 {
+    let mut hasher = process_salt().build_hasher();
+    hasher.write(value.as_bytes());
+    hasher.finish()
+}
+
 /// Hash a personal identifier (SSID, MAC, alias, username, title) with a per-process random
 /// salt for safe structured logging.
 ///

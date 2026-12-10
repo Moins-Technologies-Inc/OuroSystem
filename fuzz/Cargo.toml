@@ -30,3 +30,18 @@ doc = false
 name = "sys_signal_map"
 path = "fuzz_targets/sys_signal_map.rs"
 doc = false
+
+[[bin]]
+name = "power_platform_profile"
+path = "fuzz_targets/power_platform_profile.rs"
+doc = false
+
+[[bin]]
+name = "power_plan_normalise"
+path = "fuzz_targets/power_plan_normalise.rs"
+doc = false
+
+[[bin]]
+name = "power_upower_props"
+path = "fuzz_targets/power_upower_props.rs"
+doc = false
