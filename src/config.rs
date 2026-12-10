@@ -3,6 +3,7 @@
 use ouro_runtime::AppKind;
 
 use crate::error::SystemError;
+pub use crate::power_config::{AcFallbackConfig, PlanSetterKind, PowerConfig};
 
 ouro_config::__if_schema_else! {
     [
@@ -333,6 +334,8 @@ ouro_config::section! {
         retry: RetryConfig = RetryConfig::default(), reload = hot;
         /// Long-lived stream child restart policy.
         children: ChildrenConfig = ChildrenConfig::default(), reload = hot;
+        /// Power backend configuration (`CORE-012e`).
+        power: PowerConfig = PowerConfig::default(), reload = hot;
     }
 }
 

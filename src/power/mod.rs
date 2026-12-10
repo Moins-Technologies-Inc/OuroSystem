@@ -1,8 +1,33 @@
-//! Power backend base traits and plain data types (`CORE-012e`, R18).
+//! Power backend base traits, plain data types, and Slice 1 implementation (`CORE-012e`, R18).
 
 use std::time::Duration;
 
 use crate::{Permission, SystemError};
+
+pub mod backend;
+pub mod battery;
+pub mod logind;
+pub mod normalise;
+pub mod plan_sysfs;
+pub mod source;
+pub mod watchers;
+
+pub use backend::PowerBackend;
+pub use battery::{
+    ClassifiedBattery, classify_sysfs_power_supply, map_upower_charge_state,
+    map_upower_warning_level, parse_upower_device_props, parse_upower_props_seed,
+    scan_sysfs_batteries,
+};
+pub use logind::{parse_can_permission, power_action_config_name};
+pub use normalise::{
+    MAX_RAW_PLAN_BYTES, PlanNormaliser, parse_plan_name, parse_platform_profile_bytes,
+};
+pub use plan_sysfs::{
+    PlanSysfs, PlatformProfileCallbacks, PlatformProfileWatchGuard, RealPlanSysfs,
+    spawn_platform_profile_watch,
+};
+pub use source::{SourceAvailability, SourceSelector};
+pub use watchers::PowerDomainGuard;
 
 /// Normalised power plan names (`CORE-002` / `CORE-012e`, R18).
 ///
