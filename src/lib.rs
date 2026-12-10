@@ -16,6 +16,7 @@ use ouro_ipc::Bus;
 use ouro_runtime::Exec;
 
 pub mod airplane;
+pub mod bluetooth_config;
 pub mod caps;
 pub mod config;
 pub mod dbus;
@@ -23,6 +24,7 @@ pub mod error;
 pub mod exec;
 pub mod fdwatch;
 pub mod hub;
+mod lifecycle;
 pub mod power_config;
 pub mod sysfs;
 pub mod text;
@@ -51,9 +53,10 @@ pub mod session;
 pub mod snapshots;
 
 pub use config::{
-    AcFallbackConfig, ActivationConfig, BackoffRange, ChildrenConfig, EventsConfig, ExecConfig,
-    IdentifierLogMode, LimitsConfig, PlanSetterKind, PowerConfig, RetryConfig, SystemConfig,
-    SystemLogConfig, VarlinkConfig, default_compiled_backends, validate_identifier_log_mode,
+    AcFallbackConfig, ActivationConfig, BackoffRange, BluetoothConfig, BluetoothDiscoveryConfig,
+    BluetoothTransportConfig, ChildrenConfig, EventsConfig, ExecConfig, IdentifierLogMode,
+    LimitsConfig, PlanSetterKind, PowerConfig, RetryConfig, SystemConfig, SystemLogConfig,
+    VarlinkConfig, default_compiled_backends, validate_identifier_log_mode,
 };
 pub use error::{
     AbsentReason, ConfirmationReason, ConsoleCommand, DeniedReason, InternalKind, SystemError,
@@ -496,6 +499,8 @@ pub struct System {
     airplane: airplane::AirplaneCoordinator,
     #[cfg(feature = "power")]
     power_slot: Arc<std::sync::OnceLock<Arc<power::PowerBackend>>>,
+    #[cfg(feature = "bluetooth")]
+    bluetooth_slot: Arc<std::sync::OnceLock<Arc<bluetooth::BluetoothBackend>>>,
 }
 
 impl std::fmt::Debug for System {
@@ -532,15 +537,20 @@ impl System {
         let activation = dbus::ActivationPolicy::new(cfg.activation());
         #[cfg(feature = "power")]
         let power_slot = Arc::new(std::sync::OnceLock::new());
-        #[cfg(feature = "power")]
+        #[cfg(feature = "bluetooth")]
+        let bluetooth_slot = Arc::new(std::sync::OnceLock::new());
+        #[cfg(any(feature = "power", feature = "bluetooth"))]
         {
-            hub.set_lifecycle(Arc::new(PowerLifecycle {
+            hub.set_lifecycle(Arc::new(lifecycle::SystemLifecycle {
                 exec: exec.clone(),
                 bus: buses.system.clone(),
                 hub: Arc::clone(&hub),
                 caps: Arc::clone(&caps),
                 config: cfg.clone(),
-                slot: Arc::clone(&power_slot),
+                #[cfg(feature = "power")]
+                power_slot: Arc::clone(&power_slot),
+                #[cfg(feature = "bluetooth")]
+                bluetooth_slot: Arc::clone(&bluetooth_slot),
             }));
         }
         Self {
@@ -553,6 +563,8 @@ impl System {
             airplane: airplane::AirplaneCoordinator::new(),
             #[cfg(feature = "power")]
             power_slot,
+            #[cfg(feature = "bluetooth")]
+            bluetooth_slot,
         }
     }
 
@@ -609,11 +621,29 @@ impl System {
         None
     }
 
-    /// Bluetooth backend handle (`None` until `OuroSystem#3` lands).
+    #[cfg(feature = "bluetooth")]
+    fn bluetooth_backend(&self) -> Option<Arc<bluetooth::BluetoothBackend>> {
+        if !self.config.backends().iter().any(|b| b == "bluetooth") {
+            return None;
+        }
+        let backend = self.bluetooth_slot.get_or_init(|| {
+            Arc::new(bluetooth::BluetoothBackend::new(
+                self.exec.clone(),
+                self.buses.system.clone(),
+                Arc::clone(&self.hub),
+                Arc::clone(&self.caps),
+                self.config.clone(),
+            ))
+        });
+        Some(Arc::clone(backend))
+    }
+
+    /// Bluetooth backend handle (`CORE-012b` Slice 1).
     #[cfg(feature = "bluetooth")]
     #[must_use]
     pub fn bluetooth(&self) -> Option<Arc<dyn bluetooth::Bluetooth>> {
-        None
+        self.bluetooth_backend()
+            .map(|b| b as Arc<dyn bluetooth::Bluetooth>)
     }
 
     /// Audio backend handle (`None` until `OuroSystem#4` lands).
@@ -727,47 +757,6 @@ impl System {
                 network: ServiceOutcome::Skipped(AbsentReason::Disabled),
                 bluetooth: ServiceOutcome::Skipped(AbsentReason::Disabled),
             }
-        }
-    }
-}
-
-#[cfg(feature = "power")]
-struct PowerLifecycle {
-    exec: Exec,
-    bus: Bus,
-    hub: Arc<Hub>,
-    caps: Arc<caps::CapabilityTracker>,
-    config: SystemConfig,
-    slot: Arc<std::sync::OnceLock<Arc<power::PowerBackend>>>,
-}
-
-#[cfg(feature = "power")]
-impl hub::DomainLifecycle for PowerLifecycle {
-    fn on_domains_activated(&self, newly_active: DomainSet) {
-        if !newly_active.intersects(DomainSet::POWER | DomainSet::POWER_PLAN) {
-            return;
-        }
-        if !self.config.backends().iter().any(|b| b == "power") {
-            return;
-        }
-        let backend = self.slot.get_or_init(|| {
-            Arc::new(power::PowerBackend::new(
-                self.exec.clone(),
-                self.bus.clone(),
-                Arc::clone(&self.hub),
-                Arc::clone(&self.caps),
-                self.config.clone(),
-            ))
-        });
-        backend.activate_domains(newly_active);
-    }
-
-    fn on_domains_deactivated(&self, newly_inactive: DomainSet) {
-        if !newly_inactive.intersects(DomainSet::POWER | DomainSet::POWER_PLAN) {
-            return;
-        }
-        if let Some(backend) = self.slot.get() {
-            backend.deactivate_domains(newly_inactive);
         }
     }
 }

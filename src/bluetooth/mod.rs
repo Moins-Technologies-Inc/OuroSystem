@@ -1,4 +1,23 @@
-//! Bluetooth backend base traits and plain data types (`CORE-012b`).
+//! Bluetooth backend base traits, plain data types, and BlueZ D-Bus backend (`CORE-012b` Slice 1).
+
+pub mod backend;
+pub mod clients;
+pub mod model;
+mod state;
+pub mod watchers;
+
+pub use backend::BluetoothBackend;
+pub use clients::{
+    ADAPTER1_IFACE, BATTERY1_IFACE, BLUEZ_DEST, BLUEZ_OM_PATH, BluezAdapter1Client,
+    BluezBattery1Client, BluezDevice1Client, BluezObjectManagerClient, DEVICE1_IFACE,
+    OBJECT_MANAGER_IFACE, map_bluez_error_token,
+};
+pub use model::{
+    DEFAULT_RFKILL_SYSFS_ROOT, FlapDetector, InterfaceMap, ManagedObjects, has_audio_uuid,
+    is_audio_uuid, map_icon, parse_device_id, parse_managed_objects_seed, parse_power_state,
+    project, rfkill_hard_blocked, valid_address,
+};
+pub use watchers::{BLUEZ_MATCH_RULES, BluetoothDomainGuard};
 
 use crate::SystemError;
 
@@ -201,6 +220,29 @@ pub enum ProfileUuid {
     Hid,
     /// Any other profile UUID.
     Other(Uuid128),
+}
+
+impl ProfileUuid {
+    /// Return the 36-character lowercase Bluetooth profile UUID string.
+    ///
+    /// ```
+    /// use ouro_system::bluetooth::ProfileUuid;
+    ///
+    /// assert_eq!(
+    ///     ProfileUuid::A2dpSink.as_uuid_str(),
+    ///     "0000110b-0000-1000-8000-00805f9b34fb"
+    /// );
+    /// ```
+    #[must_use]
+    pub fn as_uuid_str(&self) -> &str {
+        match self {
+            Self::A2dpSink => "0000110b-0000-1000-8000-00805f9b34fb",
+            Self::Hfp => "0000111e-0000-1000-8000-00805f9b34fb",
+            Self::Hsp => "00001108-0000-1000-8000-00805f9b34fb",
+            Self::Hid => "00001124-0000-1000-8000-00805f9b34fb",
+            Self::Other(u) => u.as_str(),
+        }
+    }
 }
 
 /// RAII guard holding an active Bluetooth discovery session (`StopDiscovery` on drop).

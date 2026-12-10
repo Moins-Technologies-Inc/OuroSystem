@@ -2,6 +2,9 @@
 
 use ouro_runtime::AppKind;
 
+pub use crate::bluetooth_config::{
+    BluetoothConfig, BluetoothDiscoveryConfig, BluetoothTransportConfig,
+};
 use crate::error::SystemError;
 pub use crate::power_config::{AcFallbackConfig, PlanSetterKind, PowerConfig};
 
@@ -336,10 +339,18 @@ ouro_config::section! {
         children: ChildrenConfig = ChildrenConfig::default(), reload = hot;
         /// Power backend configuration (`CORE-012e`).
         power: PowerConfig = PowerConfig::default(), reload = hot;
+        /// Bluetooth backend configuration (`CORE-012b`).
+        bluetooth: BluetoothConfig = BluetoothConfig::default(), reload = hot;
     }
 }
 
 impl SystemConfig {
+    /// Mutably borrow `[system.bluetooth]` configuration (primarily for tests and overrides).
+    #[must_use]
+    pub fn bluetooth_mut(&mut self) -> &mut BluetoothConfig {
+        &mut self.bluetooth
+    }
+
     /// Validate runtime-context rules for the given [`AppKind`] (including refusing
     /// `system.log.identifiers = "plain"` in release builds and for [`AppKind::SystemDaemon`]).
     ///
