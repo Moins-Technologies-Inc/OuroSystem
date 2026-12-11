@@ -50,3 +50,18 @@ doc = false
 name = "bt_managed_objects"
 path = "fuzz_targets/bt_managed_objects.rs"
 doc = false
+
+[[bin]]
+name = "svc_unit_name"
+path = "fuzz_targets/svc_unit_name.rs"
+doc = false
+
+[[bin]]
+name = "svc_unit_state"
+path = "fuzz_targets/svc_unit_state.rs"
+doc = false
+
+[[bin]]
+name = "svc_object_path"
+path = "fuzz_targets/svc_object_path.rs"
+doc = false

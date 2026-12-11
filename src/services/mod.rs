@@ -1,9 +1,32 @@
-//! Services backend base traits and plain data types (`CORE-012g`, systemd D-Bus).
+//! Services backend base traits, plain data types, and systemd D-Bus implementation
+//! (`CORE-012g` Slice 1, read-only + user-scope, zero `ouro-privileged-client` dependency).
+
+pub mod backend;
+pub mod clients;
+pub mod model;
+pub mod validate;
+pub mod watchers;
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+pub use backend::ServicesBackend;
+pub use clients::{
+    RawLinkChange, RawListedUnit, RawUnitFile, SYSTEMD_DEST, SYSTEMD_MANAGER_IFACE,
+    SYSTEMD_MANAGER_PATH, SYSTEMD_UNIT_IFACE, SYSTEMD_UNIT_PATH_PREFIX, SystemdManagerClient,
+    SystemdUnitClient,
+};
+pub use model::parse_unit_detail_props;
+pub use validate::{
+    ALL_UNIT_TYPES, MAX_UNIT_NAME_BYTES, UnitRefusal, check_action_refusal,
+    escape_unit_object_path, is_protected_refusal, matches_protected_glob,
+    unescape_unit_object_path, validate_action_unit_name, validate_unit_name,
+};
+pub use watchers::ServicesDomainGuard;
+
 use crate::SystemError;
+use crate::services::backend::JobWatchInner;
 
 /// systemd manager scope (system bus vs user session bus).
 ///
@@ -304,6 +327,7 @@ pub enum JobResult {
 /// Opaque handle owning a pre-installed `JobRemoved` subscription and completion buffer.
 pub struct JobWatch {
     on_drop: Option<Box<dyn FnOnce() + Send>>,
+    inner: Option<Arc<Mutex<JobWatchInner>>>,
 }
 
 impl JobWatch {
@@ -312,7 +336,29 @@ impl JobWatch {
     pub fn new(on_drop: impl FnOnce() + Send + 'static) -> Self {
         Self {
             on_drop: Some(Box::new(on_drop)),
+            inner: None,
         }
+    }
+
+    pub(crate) fn from_inner(inner: JobWatchInner) -> Self {
+        Self {
+            on_drop: None,
+            inner: Some(Arc::new(Mutex::new(inner))),
+        }
+    }
+
+    pub(crate) fn wait_for(
+        &self,
+        expected_job_path: &str,
+        timeout: Duration,
+    ) -> Result<String, SystemError> {
+        let Some(inner) = self.inner.as_ref() else {
+            return Err(SystemError::Unsupported { what: "services" });
+        };
+        let mut guard = inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.wait_for(expected_job_path, timeout)
     }
 }
 
@@ -324,6 +370,7 @@ impl std::fmt::Debug for JobWatch {
 
 impl Drop for JobWatch {
     fn drop(&mut self) {
+        self.inner.take();
         if let Some(cb) = self.on_drop.take() {
             cb();
         }
