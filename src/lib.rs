@@ -26,6 +26,7 @@ pub mod fdwatch;
 pub mod hub;
 mod lifecycle;
 pub mod power_config;
+pub mod services_config;
 pub mod sysfs;
 pub mod text;
 pub mod traits;
@@ -55,8 +56,9 @@ pub mod snapshots;
 pub use config::{
     AcFallbackConfig, ActivationConfig, BackoffRange, BluetoothConfig, BluetoothDiscoveryConfig,
     BluetoothTransportConfig, ChildrenConfig, EventsConfig, ExecConfig, IdentifierLogMode,
-    LimitsConfig, PlanSetterKind, PowerConfig, RetryConfig, SystemConfig, SystemLogConfig,
-    VarlinkConfig, default_compiled_backends, validate_identifier_log_mode,
+    LimitsConfig, PlanSetterKind, PowerConfig, RetryConfig, ServicesConfig, ServicesWatchMode,
+    SystemConfig, SystemLogConfig, VarlinkConfig, default_compiled_backends,
+    validate_identifier_log_mode,
 };
 pub use error::{
     AbsentReason, ConfirmationReason, ConsoleCommand, DeniedReason, InternalKind, SystemError,
@@ -501,6 +503,8 @@ pub struct System {
     power_slot: Arc<std::sync::OnceLock<Arc<power::PowerBackend>>>,
     #[cfg(feature = "bluetooth")]
     bluetooth_slot: Arc<std::sync::OnceLock<Arc<bluetooth::BluetoothBackend>>>,
+    #[cfg(feature = "services")]
+    services_slot: Arc<std::sync::OnceLock<Arc<services::ServicesBackend>>>,
 }
 
 impl std::fmt::Debug for System {
@@ -539,11 +543,15 @@ impl System {
         let power_slot = Arc::new(std::sync::OnceLock::new());
         #[cfg(feature = "bluetooth")]
         let bluetooth_slot = Arc::new(std::sync::OnceLock::new());
-        #[cfg(any(feature = "power", feature = "bluetooth"))]
+        #[cfg(feature = "services")]
+        let services_slot = Arc::new(std::sync::OnceLock::new());
+        #[cfg(any(feature = "power", feature = "bluetooth", feature = "services"))]
         {
             hub.set_lifecycle(Arc::new(lifecycle::SystemLifecycle {
                 exec: exec.clone(),
                 bus: buses.system.clone(),
+                #[cfg(feature = "services")]
+                session_bus: buses.session.clone(),
                 hub: Arc::clone(&hub),
                 caps: Arc::clone(&caps),
                 config: cfg.clone(),
@@ -551,6 +559,8 @@ impl System {
                 power_slot: Arc::clone(&power_slot),
                 #[cfg(feature = "bluetooth")]
                 bluetooth_slot: Arc::clone(&bluetooth_slot),
+                #[cfg(feature = "services")]
+                services_slot: Arc::clone(&services_slot),
             }));
         }
         Self {
@@ -565,6 +575,8 @@ impl System {
             power_slot,
             #[cfg(feature = "bluetooth")]
             bluetooth_slot,
+            #[cfg(feature = "services")]
+            services_slot,
         }
     }
 
@@ -699,11 +711,24 @@ impl System {
         None
     }
 
-    /// Services backend handle (`None` until `OuroSystem#8` lands).
+    /// Services backend handle (`CORE-012g` Slice 1).
     #[cfg(feature = "services")]
     #[must_use]
     pub fn services(&self) -> Option<Arc<dyn services::Services>> {
-        None
+        if !self.config.backends().iter().any(|b| b == "services") {
+            return None;
+        }
+        let backend = self.services_slot.get_or_init(|| {
+            Arc::new(services::ServicesBackend::new(
+                self.exec.clone(),
+                self.buses.system.clone(),
+                self.buses.session.clone(),
+                Arc::clone(&self.hub),
+                Arc::clone(&self.caps),
+                self.config.clone(),
+            ))
+        });
+        Some(Arc::clone(backend) as Arc<dyn services::Services>)
     }
 
     /// Display backend handle (`None` until `OuroSystem#9` lands).
