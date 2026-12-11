@@ -7,6 +7,7 @@ pub use crate::bluetooth_config::{
 };
 use crate::error::SystemError;
 pub use crate::power_config::{AcFallbackConfig, PlanSetterKind, PowerConfig};
+pub use crate::services_config::{ServicesConfig, ServicesWatchMode};
 
 ouro_config::__if_schema_else! {
     [
@@ -341,6 +342,8 @@ ouro_config::section! {
         power: PowerConfig = PowerConfig::default(), reload = hot;
         /// Bluetooth backend configuration (`CORE-012b`).
         bluetooth: BluetoothConfig = BluetoothConfig::default(), reload = hot;
+        /// Services backend configuration (`CORE-012g`).
+        services: ServicesConfig = ServicesConfig::default(), reload = hot;
     }
 }
 
@@ -349,6 +352,12 @@ impl SystemConfig {
     #[must_use]
     pub fn bluetooth_mut(&mut self) -> &mut BluetoothConfig {
         &mut self.bluetooth
+    }
+
+    /// Mutably borrow `[system.services]` configuration (primarily for tests and overrides).
+    #[must_use]
+    pub fn services_mut(&mut self) -> &mut ServicesConfig {
+        &mut self.services
     }
 
     /// Validate runtime-context rules for the given [`AppKind`] (including refusing
