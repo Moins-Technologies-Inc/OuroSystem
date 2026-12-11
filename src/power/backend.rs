@@ -76,6 +76,8 @@ pub struct PowerBackend {
     active_lid_inhibitors: Arc<AtomicUsize>,
     #[cfg(not(feature = "privileged"))]
     warned_priv_unsupported: AtomicBool,
+    #[cfg(feature = "confirm")]
+    confirm_limits: crate::confirm::system::ConfirmLimitsState,
     pub(crate) watchers: Mutex<PowerWatchers>,
 }
 
@@ -88,6 +90,16 @@ impl std::fmt::Debug for PowerBackend {
 }
 
 impl PowerBackend {
+    #[cfg(feature = "confirm")]
+    #[must_use]
+    pub(crate) fn with_confirm_limits(
+        mut self,
+        limits: crate::confirm::system::ConfirmLimitsState,
+    ) -> Self {
+        self.confirm_limits = limits;
+        self
+    }
+
     /// Construct a production [`PowerBackend`] backed by real sysfs and the shared system bus.
     #[must_use]
     pub fn new(
@@ -145,6 +157,8 @@ impl PowerBackend {
             active_lid_inhibitors: Arc::new(AtomicUsize::new(0)),
             #[cfg(not(feature = "privileged"))]
             warned_priv_unsupported: AtomicBool::new(false),
+            #[cfg(feature = "confirm")]
+            confirm_limits: crate::confirm::system::ConfirmLimitsState::untrusted(),
             watchers: Mutex::new(PowerWatchers::default()),
         }
     }
@@ -678,4 +692,71 @@ fn resolve_helper_path(raw: &str) -> PathBuf {
         return PathBuf::from(home).join(rest);
     }
     PathBuf::from(raw)
+}
+
+#[cfg(feature = "confirm")]
+impl super::PowerConfirm for PowerBackend {
+    fn set_plan(
+        &self,
+        choice: PlanChoice,
+        confirmed: Option<crate::ConfirmedAction>,
+    ) -> Result<(), SystemError> {
+        let setter = *self.config.power().plan_setter();
+        match setter {
+            PlanSetterKind::Helper => Err(SystemError::SeparatePathRequired {
+                command: crate::confirm::tlp_console_command(choice),
+            }),
+            PlanSetterKind::Privileged => {
+                let target = crate::ActionTarget::PowerPlan(choice);
+                crate::confirm::check_confirmed_action(
+                    self.confirm_limits.as_ref(),
+                    confirmed.as_ref(),
+                    &target,
+                )?;
+                Err(SystemError::Unsupported { what: "power" })
+            }
+            PlanSetterKind::Ppd => {
+                if let Some(token) = confirmed.as_ref() {
+                    let target = crate::ActionTarget::PowerPlan(choice);
+                    crate::confirm::check_confirmed_action(
+                        self.confirm_limits.as_ref(),
+                        Some(token),
+                        &target,
+                    )?;
+                }
+                self.set_plan_tokenless(choice)
+            }
+            PlanSetterKind::Auto => {
+                if let Some(token) = confirmed.as_ref() {
+                    let target = crate::ActionTarget::PowerPlan(choice);
+                    crate::confirm::check_confirmed_action(
+                        self.confirm_limits.as_ref(),
+                        Some(token),
+                        &target,
+                    )?;
+                    return self.set_plan_tokenless(choice);
+                }
+                if self.owned_ppd_target()?.is_some() {
+                    return self.set_ppd_profile(choice);
+                }
+                #[cfg(feature = "privileged")]
+                {
+                    if self
+                        .bus
+                        .name_has_owner("tech.moins.Ouro.Privileged")
+                        .unwrap_or(false)
+                    {
+                        let target = crate::ActionTarget::PowerPlan(choice);
+                        crate::confirm::check_confirmed_action(
+                            self.confirm_limits.as_ref(),
+                            None,
+                            &target,
+                        )?;
+                    }
+                }
+                Err(SystemError::Unsupported { what: "power" })
+            }
+            PlanSetterKind::None => Err(SystemError::Unsupported { what: "power" }),
+        }
+    }
 }

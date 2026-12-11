@@ -4,3 +4,9 @@ allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-dbg-in-tests = true
+
+disallowed-methods = [
+  { path = "ouro_privileged_client::confirm::UserGesture::from_surface", reason = "R19: only confirmation surfaces create gestures", allow-invalid = true },
+  { path = "ouro_privileged_client::confirm::UserGesture::from_tty", reason = "R19: only the ouro-management priv confirmation reads /dev/tty", allow-invalid = true },
+  { path = "ouro_privileged_client::confirm::ConfirmLimits::tighten", reason = "R19: limits come from ConfirmLimits::load (Trust::System); tests only", allow-invalid = true },
+]

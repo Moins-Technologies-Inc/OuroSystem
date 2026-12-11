@@ -276,3 +276,67 @@ pub trait Printers: Send + Sync {
     /// Discover network printers via Avahi (fast, unprivileged).
     fn discover(&self) -> Result<Vec<DiscoveredPrinter>, SystemError>;
 }
+
+/// Administrative printer queue operation used in `ActionTarget::Printer` (`CORE-012i`).
+///
+/// ```
+/// use ouro_system::printers::PrinterAdmin;
+///
+/// assert_ne!(PrinterAdmin::SetDefault, PrinterAdmin::Remove);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PrinterAdmin {
+    /// Pause (`false`) or resume (`true`) a queue.
+    SetEnabled(bool),
+    /// Reject (`false`) or accept (`true`) new jobs on a queue.
+    SetAccepting(bool),
+    /// Set the queue as the system default destination.
+    SetDefault,
+    /// Remove the queue permanently.
+    Remove,
+}
+
+/// Confirmation-aware CUPS printers extension trait (`CORE-012i`, feature `confirm`).
+#[cfg(feature = "confirm")]
+pub trait PrintersConfirm: Printers {
+    /// Cancel a print job (own job via IPP without token; foreign job requires a matching
+    /// `ActionTarget::CancelForeignJob` token after the job-owner check).
+    fn cancel_job(
+        &self,
+        job: JobId,
+        confirmed: Option<crate::ConfirmedAction>,
+    ) -> Result<(), SystemError>;
+    /// Pause or resume a queue (`Risky` under round 8: returns `SeparatePathRequired`).
+    fn set_enabled(
+        &self,
+        p: &QueueName,
+        on: bool,
+        confirmed: crate::ConfirmedAction,
+    ) -> Result<(), SystemError>;
+    /// Accept or reject jobs on a queue (`Risky` under round 8: returns `SeparatePathRequired`).
+    fn set_accepting(
+        &self,
+        p: &QueueName,
+        on: bool,
+        confirmed: crate::ConfirmedAction,
+    ) -> Result<(), SystemError>;
+    /// Set the default printer queue (`Risky` under round 8: returns `SeparatePathRequired`).
+    fn set_default(
+        &self,
+        p: &QueueName,
+        confirmed: crate::ConfirmedAction,
+    ) -> Result<(), SystemError>;
+    /// Run active CUPS backend discovery (`ActionTarget::DiscoverWithCups`).
+    fn discover_with_cups(
+        &self,
+        confirmed: crate::ConfirmedAction,
+    ) -> Result<Vec<DiscoveredPrinter>, SystemError>;
+    /// Add a new printer queue (`Risky`: returns `SeparatePathRequired { command: None }`).
+    fn add(
+        &self,
+        req: &AddPrinter,
+        confirmed: crate::ConfirmedAction,
+    ) -> Result<QueueName, SystemError>;
+    /// Remove a printer queue (`Risky`: returns `SeparatePathRequired` with `lpadmin -x`).
+    fn remove(&self, p: &QueueName, confirmed: crate::ConfirmedAction) -> Result<(), SystemError>;
+}

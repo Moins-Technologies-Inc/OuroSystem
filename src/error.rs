@@ -71,8 +71,8 @@ pub enum ConfirmationReason {
 
 /// Opaque console command line shown for `Risky` mutations (CORE-012 FD1-confirm rule 3).
 ///
-/// In builds without feature `confirm` (and in Slice 1 before `OuroSystem#17`), no public
-/// constructor exists so every base-trait refusal returns `command: None`.
+/// In builds without feature `confirm`, no public constructor exists so every base-trait
+/// refusal returns `command: None`.
 ///
 /// ```
 /// use ouro_system::SystemError;
@@ -88,6 +88,12 @@ impl ConsoleCommand {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    #[cfg(feature = "confirm")]
+    #[must_use]
+    pub(crate) fn from_verified_line(line: Box<str>) -> Self {
+        Self(line)
     }
 }
 

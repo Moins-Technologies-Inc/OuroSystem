@@ -19,7 +19,11 @@ pub mod airplane;
 pub mod bluetooth_config;
 pub mod caps;
 pub mod config;
+#[cfg(feature = "confirm")]
+pub mod confirm;
+mod confirm_docs;
 pub mod dbus;
+pub mod denylist;
 pub mod error;
 pub mod exec;
 pub mod fdwatch;
@@ -58,6 +62,8 @@ pub use config::{
     LimitsConfig, PlanSetterKind, PowerConfig, RetryConfig, SystemConfig, SystemLogConfig,
     VarlinkConfig, default_compiled_backends, validate_identifier_log_mode,
 };
+#[cfg(feature = "confirm")]
+pub use confirm::{ActionTarget, ConfirmedAction, map_mint_error};
 pub use error::{
     AbsentReason, ConfirmationReason, ConsoleCommand, DeniedReason, InternalKind, SystemError,
     map_dbus_error_name,
@@ -78,6 +84,11 @@ traits! {
     #[cfg(feature = "display")]   __gate_display   : display::Display     => "display",
     #[cfg(feature = "printers")]  __gate_printers  : printers::Printers   => "printers",
     #[cfg(feature = "snapshots")] __gate_snapshots : snapshots::Snapshots => "snapshots",
+    #[cfg(all(feature = "network", feature = "confirm"))]   __gate_network_confirm   : network::NetworkConfirm     => "confirm",
+    #[cfg(all(feature = "power", feature = "confirm"))]     __gate_power_confirm     : power::PowerConfirm         => "confirm",
+    #[cfg(all(feature = "services", feature = "confirm"))]  __gate_services_confirm  : services::ServicesConfirm   => "confirm",
+    #[cfg(all(feature = "printers", feature = "confirm"))]  __gate_printers_confirm  : printers::PrintersConfirm   => "confirm",
+    #[cfg(all(feature = "snapshots", feature = "confirm"))] __gate_snapshots_confirm : snapshots::SnapshotsConfirm => "confirm",
 }
 
 /// The application's shared system and session D-Bus handles (`CORE-007`, R1).
@@ -501,6 +512,8 @@ pub struct System {
     power_slot: Arc<std::sync::OnceLock<Arc<power::PowerBackend>>>,
     #[cfg(feature = "bluetooth")]
     bluetooth_slot: Arc<std::sync::OnceLock<Arc<bluetooth::BluetoothBackend>>>,
+    #[cfg(feature = "confirm")]
+    pub(crate) confirm_limits: confirm::system::ConfirmLimitsState,
 }
 
 impl std::fmt::Debug for System {
@@ -565,6 +578,8 @@ impl System {
             power_slot,
             #[cfg(feature = "bluetooth")]
             bluetooth_slot,
+            #[cfg(feature = "confirm")]
+            confirm_limits: confirm::system::ConfirmLimitsState::untrusted(),
         }
     }
 
@@ -661,18 +676,21 @@ impl System {
     }
 
     #[cfg(feature = "power")]
-    fn power_backend(&self) -> Option<Arc<power::PowerBackend>> {
+    pub(crate) fn power_backend(&self) -> Option<Arc<power::PowerBackend>> {
         if !self.config.backends().iter().any(|b| b == "power") {
             return None;
         }
         let backend = self.power_slot.get_or_init(|| {
-            Arc::new(power::PowerBackend::new(
+            let be = power::PowerBackend::new(
                 self.exec.clone(),
                 self.buses.system.clone(),
                 Arc::clone(&self.hub),
                 Arc::clone(&self.caps),
                 self.config.clone(),
-            ))
+            );
+            #[cfg(feature = "confirm")]
+            let be = be.with_confirm_limits(self.confirm_limits);
+            Arc::new(be)
         });
         Some(Arc::clone(backend))
     }

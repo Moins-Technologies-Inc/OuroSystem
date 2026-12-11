@@ -479,3 +479,21 @@ pub trait Services: Send + Sync {
     /// Install per-unit match rules for a small set of units; removed on drop.
     fn watch(&self, scope: Scope, names: &[UnitName]) -> Result<WatchGuard, SystemError>;
 }
+
+/// Confirmation-aware systemd services extension trait (`CORE-012g`, feature `confirm`).
+#[cfg(feature = "confirm")]
+pub trait ServicesConfirm: Services {
+    /// Perform a system-scope or forced (`Force::Protected`) unit action (`CORE-012g`, R19).
+    ///
+    /// Requires a valid [`crate::ConfirmedAction`] for `ActionTarget::Unit { scope, unit, action, force }`
+    /// whenever `scope == Scope::System` or `force == Force::Protected`. Risky system-scope
+    /// actions return `SeparatePathRequired` with the validated `systemctl` console command.
+    fn act(
+        &self,
+        scope: Scope,
+        name: &UnitName,
+        action: UnitAction,
+        force: Force,
+        confirmed: Option<crate::ConfirmedAction>,
+    ) -> Result<ActionStarted, SystemError>;
+}
