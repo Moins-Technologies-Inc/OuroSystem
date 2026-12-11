@@ -78,31 +78,101 @@ fn traits_registry_covers_every_compiled_pub_trait_in_backend_modules() {
 }
 
 #[test]
-fn source_checks_no_second_runtime_no_rfkill_no_privileged_client() {
+fn source_checks_no_second_runtime_no_rfkill_and_fd1_confirm_boundaries() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let src_dir = manifest_dir.join("src");
     let mut files = Vec::new();
     collect_rs_files(&src_dir, &mut files);
     assert!(!files.is_empty(), "src/ must contain Rust files");
 
-    let forbidden_tokens = [
+    let forbidden_everywhere = [
         "tokio::runtime",
         "tokio::spawn",
         "spawn_blocking",
         "std::thread::spawn",
         "zbus::block_on",
         "/dev/rfkill",
-        "ouro_privileged_client",
     ];
 
-    for file in files {
-        let text = fs::read_to_string(&file)
+    for file in &files {
+        let text = fs::read_to_string(file)
             .unwrap_or_else(|e| panic!("failed to read {}: {e}", file.display()));
-        for token in forbidden_tokens {
+        for token in forbidden_everywhere {
             assert!(
                 !text.contains(token),
                 "{} must not contain forbidden token `{token}`",
                 file.display()
+            );
+        }
+
+        // Criterion 19 (c): no `ouro_privileged_client` path outside confirm-only modules.
+        let rel = file
+            .strip_prefix(manifest_dir)
+            .unwrap_or(file)
+            .to_string_lossy();
+        let allowed_confirm_file = rel.starts_with("src/confirm/") || rel == "src/snapshots/mod.rs";
+        if !allowed_confirm_file {
+            let code_only: String = text
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                !code_only.contains("ouro_privileged_client"),
+                "{rel} must not reference `ouro_privileged_client` outside confirm-only modules"
+            );
+        }
+    }
+
+    // Criterion 19 (c): base-trait-reachable public types carry no `#[cfg(` on variants/fields.
+    for (rel_path, type_names) in [
+        (
+            "src/error.rs",
+            &["pub enum SystemError", "pub struct ConsoleCommand"][..],
+        ),
+        (
+            "src/services/mod.rs",
+            &[
+                "pub enum ActionStarted",
+                "pub enum ActionOutcome",
+                "pub struct HelperFinished",
+                "pub enum HelperOutcome",
+            ][..],
+        ),
+        (
+            "src/power/mod.rs",
+            &["pub enum PlanChoice", "pub struct PowerState"][..],
+        ),
+    ] {
+        let text = fs::read_to_string(manifest_dir.join(rel_path)).expect("read base type file");
+        for decl in type_names {
+            let start = text
+                .find(decl)
+                .unwrap_or_else(|| panic!("{decl} missing in {rel_path}"));
+            let mut depth = 0usize;
+            let mut seen_brace = false;
+            let mut body = String::new();
+            for ch in text[start..].chars() {
+                body.push(ch);
+                if ch == '{' {
+                    depth += 1;
+                    seen_brace = true;
+                } else if ch == '}' {
+                    depth = depth.saturating_sub(1);
+                    if seen_brace && depth == 0 {
+                        break;
+                    }
+                } else if !seen_brace && ch == ';' {
+                    break;
+                }
+            }
+            assert!(
+                !body.contains("#[cfg("),
+                "{decl} in {rel_path} must not have #[cfg(...)] on any variant or field"
+            );
+            assert!(
+                !body.contains("ouro_privileged_client"),
+                "{decl} in {rel_path} must not reference ouro_privileged_client"
             );
         }
     }

@@ -503,3 +503,12 @@ pub trait Mullvad: Send + Sync {
     /// Disconnect the Mullvad tunnel.
     fn disconnect(&self) -> Result<(), SystemError>;
 }
+
+/// Confirmation-aware NetworkManager extension trait (`CORE-012a`, feature `confirm`).
+#[cfg(feature = "confirm")]
+pub trait NetworkConfirm: Network {
+    /// Delete a saved profile; a system-wide profile returns `SeparatePathRequired` with the
+    /// validated `/usr/bin/nmcli connection delete uuid <uuid>` console command before any
+    /// acting call (after the settings read that decides ownership).
+    fn forget(&self, profile: &ProfileId) -> Result<(), SystemError>;
+}

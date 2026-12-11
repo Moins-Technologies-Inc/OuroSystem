@@ -297,3 +297,19 @@ pub trait Power: PlanSource {
     /// Acquire an RAII `logind` lid-switch inhibitor.
     fn inhibit_lid_switch(&self, why: &str) -> Result<LidInhibitor, SystemError>;
 }
+
+/// Confirmation-aware power backend extension trait (`CORE-012e`, feature `confirm`).
+#[cfg(feature = "confirm")]
+pub trait PowerConfirm: Power {
+    /// Set the active power plan via the configured setter (`CORE-012e`, R19).
+    ///
+    /// - `helper` (`Risky`): returns `SeparatePathRequired { command }` with `/usr/bin/tlp <mode>`
+    ///   before any spawn or token check.
+    /// - `privileged`: requires a valid [`crate::ConfirmedAction`] for `ActionTarget::PowerPlan(choice)`.
+    /// - `ppd`: needs no token (a supplied token is still verified).
+    fn set_plan(
+        &self,
+        choice: PlanChoice,
+        confirmed: Option<crate::ConfirmedAction>,
+    ) -> Result<(), SystemError>;
+}

@@ -25,6 +25,7 @@ unknown-git = "deny"
 allow-git = [
     "https://github.com/Moins-Technologies-Inc/OuroConfig.git",
     "https://github.com/Moins-Technologies-Inc/OuroIPC.git",
+    "https://github.com/Moins-Technologies-Inc/OuroPrivileged.git",
     "https://github.com/Moins-Technologies-Inc/OuroRuntime.git",
     "https://github.com/Moins-Technologies-Inc/OuroTest.git",
 ]

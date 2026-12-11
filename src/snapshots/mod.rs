@@ -223,3 +223,147 @@ pub trait Snapshots: Send + Sync {
     /// Query experimental per-snapshot used space (requires Btrfs quotas).
     fn used_space(&self, config: &ConfigName) -> Result<Vec<(SnapshotNo, u64)>, SystemError>;
 }
+
+/// Two-step snapshot deletion plan returned by [`SnapshotsConfirm::plan_delete`] (`CORE-012j`,
+/// feature `confirm`).
+#[cfg(feature = "confirm")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletePlan {
+    config: ConfigName,
+    numbers: Vec<SnapshotNo>,
+    refused_protected: Vec<SnapshotNo>,
+    phrase: String,
+    plan: Option<ouro_privileged_client::PlanReply>,
+}
+
+#[cfg(feature = "confirm")]
+impl DeletePlan {
+    /// Construct a direct-mode deletion plan for Snapper `ALLOW_USERS` configs.
+    ///
+    /// ```
+    /// use ouro_system::snapshots::{ConfigName, DeletePlan, SnapshotNo};
+    ///
+    /// let plan = DeletePlan::for_direct(
+    ///     ConfigName::new("root"),
+    ///     vec![SnapshotNo(5)],
+    ///     vec![SnapshotNo(0)],
+    /// );
+    /// assert_eq!(plan.phrase(), "DELETE SNAPSHOTS root 5");
+    /// ```
+    #[must_use]
+    pub fn for_direct(
+        config: ConfigName,
+        numbers: Vec<SnapshotNo>,
+        refused_protected: Vec<SnapshotNo>,
+    ) -> Self {
+        let phrase = crate::confirm::format_snapshot_delete_phrase(&config, &numbers);
+        Self {
+            config,
+            numbers,
+            refused_protected,
+            phrase,
+            plan: None,
+        }
+    }
+
+    /// Construct a privileged-mode deletion plan carrying the helper `PlanReply`.
+    #[must_use]
+    pub fn for_privileged(
+        config: ConfigName,
+        numbers: Vec<SnapshotNo>,
+        refused_protected: Vec<SnapshotNo>,
+        plan: ouro_privileged_client::PlanReply,
+    ) -> Self {
+        let phrase = crate::confirm::format_snapshot_delete_phrase(&config, &numbers);
+        Self {
+            config,
+            numbers,
+            refused_protected,
+            phrase,
+            plan: Some(plan),
+        }
+    }
+
+    /// Borrow the target Snapper configuration name.
+    #[must_use]
+    pub fn config(&self) -> &ConfigName {
+        &self.config
+    }
+
+    /// Borrow the snapshot numbers scheduled for deletion.
+    #[must_use]
+    pub fn numbers(&self) -> &[SnapshotNo] {
+        &self.numbers
+    }
+
+    /// Borrow protected snapshot numbers refused during planning.
+    #[must_use]
+    pub fn refused_protected(&self) -> &[SnapshotNo] {
+        &self.refused_protected
+    }
+
+    /// Borrow the exact typed confirmation phrase (`DELETE SNAPSHOTS <config> <numbers>`).
+    #[must_use]
+    pub fn phrase(&self) -> &str {
+        &self.phrase
+    }
+
+    /// Borrow the helper `PlanReply` when this plan is in privileged mode.
+    #[must_use]
+    pub fn plan(&self) -> Option<&ouro_privileged_client::PlanReply> {
+        self.plan.as_ref()
+    }
+
+    /// Mint the confirmation token required by [`SnapshotsConfirm::delete`] (`CORE-012j`, R19).
+    pub fn confirm(
+        &self,
+        gesture: ouro_privileged_client::confirm::UserGesture,
+        limits: &ouro_privileged_client::confirm::ConfirmLimits,
+    ) -> Result<ConfirmedDelete, ouro_privileged_client::confirm::MintError> {
+        if let Some(plan) = &self.plan {
+            ouro_privileged_client::confirm::ConfirmedIntent::for_plan(plan, gesture, limits)
+                .map(ConfirmedDelete::Privileged)
+        } else {
+            let target = crate::ActionTarget::SnapshotDelete {
+                config: self.config.clone(),
+                numbers: self.numbers.clone(),
+            };
+            crate::ConfirmedAction::mint(target, gesture, limits).map(ConfirmedDelete::Direct)
+        }
+    }
+}
+
+/// Confirmed deletion token produced by [`DeletePlan::confirm`] (`CORE-012j`, feature `confirm`).
+#[cfg(feature = "confirm")]
+#[derive(Debug)]
+pub enum ConfirmedDelete {
+    /// Direct-mode confirmation token bound to `ActionTarget::SnapshotDelete`.
+    Direct(crate::ConfirmedAction),
+    /// Privileged-mode confirmation intent bound to the helper `PlanReply`.
+    Privileged(ouro_privileged_client::confirm::ConfirmedIntent),
+}
+
+/// Confirmation-aware Snapper snapshots extension trait (`CORE-012j`, feature `confirm`).
+#[cfg(feature = "confirm")]
+pub trait SnapshotsConfirm: Snapshots {
+    /// Create a new snapshot (`ActionTarget::SnapshotCreate { config }`, R19).
+    fn create(
+        &self,
+        config: &ConfigName,
+        req: &CreateSnapshot,
+        confirmed: crate::ConfirmedAction,
+    ) -> Result<SnapshotNo, SystemError>;
+    /// Step 1 of deletion: compute the deletion plan and refuse protected snapshots.
+    fn plan_delete(
+        &self,
+        config: &ConfigName,
+        numbers: &[SnapshotNo],
+    ) -> Result<DeletePlan, SystemError>;
+    /// Step 2 of deletion: execute a planned direct deletion or return `SeparatePathRequired`
+    /// in privileged mode.
+    fn delete(
+        &self,
+        plan: DeletePlan,
+        confirmed: ConfirmedDelete,
+    ) -> Result<DeleteOutcome, SystemError>;
+}

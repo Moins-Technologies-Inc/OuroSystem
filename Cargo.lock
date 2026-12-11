@@ -378,6 +378,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ouro-privileged-client"
+version = "0.1.0"
+source = "git+https://github.com/Moins-Technologies-Inc/OuroPrivileged.git?rev=53184177158a76a44a126d326a6c797a691410f1#53184177158a76a44a126d326a6c797a691410f1"
+dependencies = [
+ "ouro-config 0.1.0 (git+https://github.com/Moins-Technologies-Inc/OuroConfig.git?rev=9034dc7fe195c87cf2a26de4f7173dbb79c359de)",
+ "ouro-ipc",
+ "ouro-runtime",
+ "serde",
+ "thiserror",
+ "tracing",
+ "zbus",
+]
+
+[[package]]
 name = "ouro-runtime"
 version = "0.1.0"
 source = "git+https://github.com/Moins-Technologies-Inc/OuroRuntime.git?rev=1dad88dffc67f007eb4f8d46f62a494fa4613270#1dad88dffc67f007eb4f8d46f62a494fa4613270"
@@ -402,6 +416,7 @@ dependencies = [
  "futures-core",
  "ouro-config 0.1.0 (git+https://github.com/Moins-Technologies-Inc/OuroConfig.git?rev=9034dc7fe195c87cf2a26de4f7173dbb79c359de)",
  "ouro-ipc",
+ "ouro-privileged-client",
  "ouro-runtime",
  "ouro-test",
  "proptest",
